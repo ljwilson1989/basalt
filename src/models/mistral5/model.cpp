@@ -61,14 +61,19 @@ Sizing size_start(const Geometry& g, KvFmt kv, bool mtp, int drafts, int64_t con
         (req.gpus.mode == program::GpuMode::One || req.gpus.mode == program::GpuMode::Tensor))
         z.verify_rows = kSoloRows;
     z.cells = cell_bytes(g, kv, mtp) * (uint64_t) context + (uint64_t) z.slots * (4ull << 20);
-    // Admission and the pool still count the whole context. A single card's automatic copies can use
-    // the unbacked tail past the default context. Session::ensure returns segments as the cells map.
-    if (context > kDefaultContext && z.slots == 1 && req.gpus.mode == program::GpuMode::One && req.expert_cache <= 0 &&
-        !req.resident_budget && !req.diag_tier_frozen && req.diag_tier_vram < 0 && req.diag_tier_ram < 0)
-        z.lendable = cell_bytes(g, kv, mtp) * (uint64_t) (context - kDefaultContext);
     const uint64_t state = slot_bytes(g, mtp, z.verify_rows);
     z.pool = z.cells + (uint64_t) z.slots * state;
     z.need = z.cells + core::policy::slot_state_room(state, z.slots, req.diag_tier_frozen) + batch_bytes(g, z.batch_rows, z.verify_rows, context) + kModuleRoom;
+    // Admission and the pool still count the whole context. A single card's automatic copies can use
+    // the unbacked tail past the default context, and (v0.11 custom) the first slot's state too:
+    // Session::ensure returns segments as the cells and the state map, so the tier can hold every
+    // byte above a small keep-window until the conversation actually needs it.
+    if (context > kDefaultContext && z.slots == 1 && req.gpus.mode == program::GpuMode::One && req.expert_cache <= 0 &&
+        !req.resident_budget && !req.diag_tier_frozen && req.diag_tier_vram < 0 && req.diag_tier_ram < 0) {
+        const uint64_t keep = cell_bytes(g, kv, mtp) * (uint64_t) std::min<int64_t>(context, 1024);
+        const uint64_t state_room = core::policy::slot_state_room(state, z.slots, req.diag_tier_frozen);
+        z.lendable = std::min(z.need, (z.cells > keep ? z.cells - keep : 0) + state_room);
+    }
     return z;
 }
 

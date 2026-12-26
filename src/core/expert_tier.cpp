@@ -173,6 +173,10 @@ bool ExpertTier::open(const Reserve& reserve, float* h_rows, core::LoadPlan& rea
     };
     int copies = copies_in(free_b + floor_credit(reserve.copies));
     int main_homes = main_homes_in(free_b + floor_credit(reserve.homes));
+    // v0.11 custom (Mistral 5): a lead-copies tier on one card holds copies only. VRAM homes stay in place (a prompt and
+    // elastic KV cannot borrow them), so every home the card keeps is VRAM the tier can never lend on demand; with
+    // copies the long prompt's buffers/staging and the growing KV take back what they need and return it afterwards.
+    if (s_.lead_copies && s_.gpus.cards.size() <= 1) main_homes = 0;
     start_floor_ = free_floor_ = vram_floor;
     if (s_.expert_cache > 0) {
         cap_per_layer_ = s_.expert_cache / n_layers_;
